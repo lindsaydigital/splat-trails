@@ -1,6 +1,8 @@
 # Splat Trails
 
-**Turn a locked-off video into a 3D time trail of Gaussian splats.** People walking through the shot become ribbons of repeated figures that you can orbit around, fading into white fog.
+**An experiment in running a single-image Gaussian-splat model on every frame of a video.** Apple's [SHARP](https://github.com/apple/ml-sharp) turns one photo into about a million 3D Gaussians. This project asks what happens if you feed it each frame of a locked-off clip and stack the results in time: can the frames be made steady enough to read as one 3D scene, with people walking through it as trails of repeated figures?
+
+They can, once you correct one number per frame. This repo holds what we measured and the tool we built to do it.
 
 ![People crossing a street, drawn as a trail of repeated Gaussian-splat figures in white fog](docs/hero.jpg)
 
@@ -8,17 +10,49 @@
 |---|---|
 | ![The same trail seen from 25° to the side](docs/swing.jpg) | ![Only the trails of people and their reflections, floating in white](docs/nobg.jpg) |
 
-**[See it live: Portland crosswalk](https://etribe.com/content/3d/SplatTrails/)** (drag to orbit; ☰ for the controls). That page was made with this tool from a 19-second iPhone clip. The same files are in [`examples/portland-crosswalk`](examples/portland-crosswalk). To open them locally, run `python3 -m http.server -d examples`, then go to http://localhost:8000/portland-crosswalk/ (browsers won't load them straight from disk).
+**[See it live: Portland crosswalk](https://lindsaydigital.github.io/splat-trails/examples/portland-crosswalk/)** (drag to orbit; ☰ for the controls). It was made with this tool from a 19-second iPhone clip. The files are in [`examples/portland-crosswalk`](examples/portland-crosswalk). To open them locally, run `python3 -m http.server -d examples`, then go to http://localhost:8000/portland-crosswalk/ (browsers won't load them straight from disk).
 
-Every frame of the video goes through Apple's [SHARP](https://github.com/apple/ml-sharp), which turns one photo into about a million 3D Gaussians. Splat Trails cuts out what moved, steadies SHARP's depth from frame to frame, and stacks the frames in time with an opacity envelope. You get a small static web page you can host anywhere.
-
-> **Licence of the model:** SHARP's weights are licensed by Apple **for research purposes only** (non-commercial scientific research and academic development). They are not included here; the app downloads them from Apple after you accept [Apple's terms](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL). Check that your use qualifies. See [Licences](#licences).
+> **Model licence.** SHARP's weights are licensed by Apple for **research purposes only**: *"non-commercial scientific research and academic development activities … with the sole intent to advance scientific knowledge and research."* That is narrower than "non-commercial": personal or artistic use that isn't research falls outside it. The weights are not included here; the app downloads them from Apple after you accept [Apple's terms](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL). Check that your use qualifies. See [Licences](#licences).
 
 ---
 
-## Quick start
+## What we found
 
-You need:
+SHARP is built for single photos, so nothing ties one frame's output to the next. We tested it on a synthetic street scene with known geometry (a rendered walker, so every number has a ground truth) and then on real footage.
+
+**1. Most of the frame-to-frame wobble is one number.** On static pixels, SHARP's depth varied by 3.2% of distance from frame to frame (16 cm at under 6 m, 59 cm at 20 m). About **92% of that is a single global scale per frame**, and it follows how much of the frame the walker fills (correlation 0.80). SHARP is re-guessing the size of the whole scene each time.
+
+**2. Dividing it out needs no ground truth.** Take the median of each frame's depth over pixels that match the empty background, relative to a reference, and divide. The remaining wobble drops to **1.3 cm under 6 m** and 4.4 cm at 10–17 m. Scaling about the camera leaves the camera's own view unchanged. On the real clip the per-frame scale moved by about ±3%.
+
+**3. The walker lands in the right place.** Against ground truth, the walker's reconstructed path had a median error of **4.22 m raw**, all of it along the line of sight. With the scale fix plus one absolute scale it was **0.32 m**, most of which is the difference between the visible front surface and the body's centre.
+
+**4. SHARP's depth is consistently short.** On the synthetic scene depth came out at 0.69× true, nearly uniform from near to far. With nobody in frame it put the street a further ~30% closer. The relative shape is good; the absolute scale is not.
+
+**5. People still wobble a little, and it decides draw order.** A person's depth jumps by 2.4 cm (median) to 7 cm (90th percentile) between consecutive frames. That's more than people move toward the camera between trail samples, so neighbouring samples interleave at random. Anchoring each person to the ground around their feet didn't help (90th percentile 7.3 → 7.2 cm). What works in the viewer is to slide each sample along the *viewer's* line of sight by its age: draw order changes, and nothing moves on screen from any angle.
+
+**6. The second layer is mostly a copy.** SHARP outputs two layers of 768 × 768 Gaussians. 95% of the second layer sits within 2% of the first layer's depth. Dropping those duplicates and folding their opacity into the front layer halves the size with no visible change.
+
+**Open questions**
+- Whether a depth model with a permissive licence gets close enough to SHARP's look to replace it. The pipeline mostly needs per-pixel depth and colour; the scale fix, matte, thinning and stacking are ours.
+- How to steady people's depth without a body model.
+- How far the scale fix holds when the camera moves.
+
+---
+
+## Quick start: the Mac app
+
+For a Mac with Apple Silicon (M1 or later), macOS 13 or later. No Terminal, Python or Homebrew needed.
+
+1. Download the latest **SplatTrails-<version>-macOS-arm64.dmg** from [Releases](https://github.com/lindsaydigital/splat-trails/releases), open it, and drag **Splat Trails** into Applications.
+2. Open it. The first time, it downloads the libraries it runs on (PyTorch, Apple's SHARP code, ffmpeg; about 175 MB, 2–3 minutes) and shows the progress in your browser. After that it opens straight away.
+3. The app runs in your browser. A small window and the Dock icon stay open while it runs; **Quit** stops it.
+4. Before your first build it asks you to accept Apple's licence for SHARP's model, then downloads the model (2.8 GB, once).
+
+Everything it installs goes in `~/Library/Application Support/Splat Trails` (about 1 GB, plus the model in `~/.cache/torch`); your projects go in `~/SplatTrails`. To remove it, delete the app and those folders.
+
+## Quick start: from source
+
+For Linux and Windows machines with an NVIDIA GPU, or to work on the code. You need:
 - a Mac with Apple Silicon (M1 or later), or a Linux/Windows machine with an NVIDIA GPU
 - Python 3.10 or later
 - [ffmpeg](https://ffmpeg.org)
@@ -69,9 +103,9 @@ Most of the result is decided when you shoot.
 | Sensitivity | 25 | Colour difference from the empty background that counts as moving. Raise it for wind or noise. |
 | Smallest blob | 0.04% | Moving areas smaller than this are dropped (leaves, flicker). |
 | Ignore bright sky | 170 | Bright background in the top 45% is never "moving", so sky flickering through branches isn't kept. 0 turns it off. |
-| Density | Painterly (every 3rd cell) | SHARP outputs a 768 × 768 grid per layer. Fine keeps every 2nd cell, Painterly every 3rd, Loose every 4th, Sparse every 5th. |
+| Density | Painterly (every 3rd cell) | Fine keeps every 2nd cell of SHARP's grid, Painterly every 3rd, Loose every 4th, Sparse every 5th. |
 | Splat size | 1.2× | Splat size relative to the gaps between kept cells. 1.0 just closes them. |
-| Back layer | Auto | SHARP's second layer duplicates the front 95% of the time. Auto keeps only real back sides; All doubles the splats; None keeps the front only. |
+| Back layer | Auto | Auto keeps only real back sides (finding 6); All doubles the splats; None keeps the front only. |
 | Empty background | on | Adds the empty street as one splat behind the trails. |
 
 ### The viewer
@@ -80,7 +114,7 @@ The exported page is a static [Spark](https://sparkjs.dev) / three.js viewer. It
 
 - **Playhead, trail length, sample gap.** Which moment, how much of the past is shown, and how often a frame is drawn.
 - **Front alpha, peak position, peak alpha, tail curve.** The opacity envelope from newest to oldest.
-- **Stack order.** SHARP's depth for a person wobbles a few cm per frame, more than people move between samples, so neighbouring samples would interleave at random. This slides newer samples along *your* line of sight so they win the overlap, without moving anything on screen.
+- **Stack order.** The draw-order fix from finding 5.
 - **Background alpha.** Fade the empty street, or drop it to leave only the trails.
 - **White fog.** Fog start and depth.
 - **Mouse:** drag to orbit, scroll to zoom. **Touch:** one finger orbits, pinch zooms, double-tap returns to the original camera.
@@ -93,6 +127,16 @@ splat-trails build clip.mov --name crosswalk --start 4 --end 23 --fps 15
 splat-trails accept-license                     # read and accept Apple's model terms
 ```
 
+### Building the Mac app
+
+```bash
+macos/build_app.sh        # -> build/Splat Trails.app and dist/SplatTrails-<version>-macOS-arm64.dmg
+```
+
+It needs Xcode's command line tools. The app is a small Swift launcher ([`macos/Launcher.swift`](macos/Launcher.swift)), a standalone Python from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), and this package. It doesn't contain PyTorch, SHARP or the model: on first launch [`splat_trails/bootstrap.py`](splat_trails/bootstrap.py) installs the pinned versions in [`app_requirements.txt`](splat_trails/app_requirements.txt). Without signing, the app is ad-hoc signed: fine on your own Mac, but other Macs will ask for **System Settings › Privacy & Security › Open Anyway** the first time.
+
+To make a release others can open without warnings, bump `__version__` in `splat_trails/__init__.py`, commit, and run `macos/release.sh`. It checks everything is ready, then builds, signs with the Developer ID certificate, has Apple notarize it, verifies the result the way another Mac would, and tags the commit. `macos/release.sh --check` runs just the checks. Forks: set `DEVELOPER_ID` and `NOTARY_PROFILE` to your own.
+
 ## How it works
 
 ```
@@ -104,7 +148,7 @@ frames vs. background ──▶ what moved (matte) ─────────�
 ```
 
 - **SHARP output.** Two layers of 768 × 768 Gaussians in image order. Each one reprojects onto its own pixel, so thinning is just keeping every Nth row and column.
-- **Depth scale.** SHARP picks a slightly different overall scale for every frame (about ±3%), following what's in view. Most of the frame-to-frame wobble on static pixels is that one number. Dividing it out, measured on pixels that match the empty background, takes the wobble at 5 m from ~15 cm to ~1 cm. Scaling about the camera keeps the camera's own view unchanged.
+- **Depth scale.** Findings 1 and 2.
 - **Matte.** Pixels that differ from the empty background, kept as blobs, with bright sky excluded. It only *chooses* Gaussians; nothing is composited in 2D. Reflections in wet ground are kept, which looks nice.
 - **Compression.** Thinned frames are written as [SPZ](https://github.com/nianticlabs/spz): about 10 bytes per splat, about 60 KB per frame for the example.
 - **Coordinates.** Everything is in the camera's own frame with SHARP's scale. There's no camera solve or absolute scale; nothing needs it.
@@ -112,7 +156,7 @@ frames vs. background ──▶ what moved (matte) ─────────�
 **Limits.**
 - SHARP guesses what it can't see, so swings past ~70° show invented back sides; the viewer stops there.
 - Branches against the sky throw dark blobs; the fog hides most of them.
-- Real footage has noisier mattes than a test scene.
+- Real footage has noisier mattes than the synthetic scene.
 
 ## Licences
 
@@ -120,7 +164,7 @@ frames vs. background ──▶ what moved (matte) ─────────�
 - **SHARP code** (`pip install`ed from [apple/ml-sharp](https://github.com/apple/ml-sharp)): Apple's sample code licence.
 - **SHARP weights:** *Apple Machine Learning Research Model*, research purposes only. Not redistributed here; downloaded from Apple at first build, after you accept the terms in the app. "Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research Model License Agreement." Splat Trails is not affiliated with or endorsed by Apple.
 - **Viewer:** [Spark](https://github.com/sparkjsdev/spark) and [three.js](https://threejs.org), both MIT. Their licences are in `splat_trails/web/viewer/js/licenses/`.
-- **Example splats and images** (`examples/portland-crosswalk`, `docs/*.jpg`): © the author, not covered by the MIT licence. They were made with SHARP and come with its research-only terms.
+- **Example splats and images** (`examples/portland-crosswalk`, `docs/*.jpg`): © the author, not covered by the MIT licence. They were made with SHARP as part of this study and come with its research-only terms.
 
 ## Credits
 

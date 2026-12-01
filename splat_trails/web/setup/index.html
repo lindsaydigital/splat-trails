@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Setting up Splat Trails</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%23e9ebfb%22/%3E%3Ccircle cx=%2210%22 cy=%2219%22 r=%226%22 fill=%22%233a4fd6%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%226%22 fill=%22%233a4fd6%22 opacity=%22.55%22/%3E%3Ccircle cx=%2222%22 cy=%2213%22 r=%226%22 fill=%22%233a4fd6%22 opacity=%22.25%22/%3E%3C/svg%3E">
+<style>
+  .setup { max-width: 680px; margin: 56px auto; padding: 0 20px; }
+  .setup .brand { margin-bottom: 26px; }
+  .setup h2 { font-size: 20px; margin-bottom: 6px; }
+  .lead { color: var(--muted); margin: 0 0 18px; }
+  .stages li { grid-template-columns: 24px 170px 1fr 210px; }
+  .stages .sn { font-size: 12px; }
+  .stages li.error { background: #f9e3e0; } .stages li.error .sn { background: var(--bad); color: #fff; } .stages li.error .note { color: var(--bad); }
+  .stages li.error .sbar i { background: var(--bad); }
+  .err { margin-top: 14px; padding: 14px 16px; border-radius: 10px; background: #f9e3e0; color: var(--bad); }
+  .err button { margin-top: 10px; }
+  .fin { margin-top: 16px; color: var(--ok); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="setup">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><div><h1>Splat Trails</h1><p>Locked-off video in, a 3D time trail of Gaussian splats out.</p></div></div>
+  <section class="card">
+    <h2>Setting up (first launch only)</h2>
+    <p class="lead">Splat Trails is downloading the libraries it runs on: PyTorch, Apple's SHARP code and a few others. It takes a few minutes and happens once. Keep this tab open; the app opens here when it's done.</p>
+    <ol class="stages" id="stages"></ol>
+    <div class="err" id="err" hidden><b>Setup stopped.</b> <span id="errmsg"></span><br><button class="primary" id="retry">Try again</button></div>
+    <p class="fin" id="fin" hidden>All set. Opening Splat Trails…</p>
+    <details class="log"><summary>Details</summary><pre id="log"></pre></details>
+  </section>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let failures = 0;
+async function tick() {
+  let s;
+  try { s = await (await fetch('/api/status', { cache: 'no-store' })).json(); failures = 0 }
+  catch { if (++failures > 2) location.reload(); return setTimeout(tick, 1000) }   // server is switching over
+  if (!s.setup) return location.replace('/');
+  $('stages').innerHTML = s.steps.map((x, i) => {
+    const bar = x.state === 'run' && !x.pct ? '<div class="sbar busy"><i></i></div>'
+      : `<div class="sbar"><i style="width:${x.state === 'done' ? 100 : x.pct || 0}%"></i></div>`;
+    const cls = { done: 'done', run: 'run', error: 'error' }[x.state] || '';
+    return `<li class="${cls}"><span class="sn">${x.state === 'done' ? '✓' : i + 1}</span><b>${x.label}</b>${bar}<span class="note">${x.note || (x.state === 'todo' ? 'to do' : '')}</span></li>`;
+  }).join('');
+  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = s.log.join('\n'); if (atEnd) log.scrollTop = log.scrollHeight;
+  $('err').hidden = !s.error; $('errmsg').textContent = s.error || '';
+  $('fin').hidden = !s.finished;
+  setTimeout(tick, s.finished ? 600 : 700);
+}
+$('retry').onclick = async () => { await fetch('/api/setup/retry', { method: 'POST' }); };
+tick();
+</script>
+</body>
+</html>

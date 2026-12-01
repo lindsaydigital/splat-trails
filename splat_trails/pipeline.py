@@ -188,19 +188,35 @@ class Runner:
                 getattr(self, f"_stage_{st}")(project)
                 project.data.setdefault("done", {})[st] = project.settings.stage_fingerprints()[st]
                 project.save()
+                with self.lock:
+                    self.status.setdefault("times", {})[st] = round(time.time() - t0)
+                project.data.setdefault("times", {})[st] = round(time.time() - t0)
+                project.save()
                 self._log(f"{STAGE_LABELS[st]}: done in {time.time() - t0:.0f} s")
             self._set(running=False, stage=None, finished=True)
         except Cancelled:
             self._log("Stopped. Run again to continue where it left off.")
             self._set(running=False, stopped=True)
-        except Exception as e:   # surfaced in the app
+        except Exception as e:   # surfaced in the app; the full traceback goes to stderr (the Mac app's launcher.log)
+            import traceback
+            traceback.print_exc()
             self._log(f"Error: {e}")
             self._set(running=False, error=str(e))
 
     def _model(self, project: Project) -> Sharp:
         if self._sharp is None:
-            self._log("Loading SHARP (first time: downloads ~2.8 GB of weights from Apple)…")
-            self._sharp = Sharp(project.settings.device)
+            self._log("Loading SHARP…")
+            t0 = time.time()
+
+            def progress(done: int, total: int) -> None:
+                if done == 0 or done % (64 << 20) < (1 << 20) or done == total:
+                    if done < (2 << 20):
+                        self._log("Downloading the SHARP model from Apple (2.8 GB, first build only)…")
+                    self._set(sub="Downloading the SHARP model", unit="MB")
+                    self._tick(done >> 20, max(total, 1) >> 20, t0)
+
+            self._sharp = Sharp(project.settings.device, progress)
+            self._set(sub=None, unit=None, done=0, total=0, eta=None)
             self._log(f"SHARP on {self._sharp.device}")
         return self._sharp
 

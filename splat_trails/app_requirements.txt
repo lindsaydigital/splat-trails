@@ -1,0 +1,19 @@
+# Libraries the Mac app installs on first launch (into ~/Library/Application Support/Splat Trails).
+# Pinned to versions tested together. Changing this file makes the app reinstall them on next launch.
+numpy==2.4.3
+scipy==1.17.1
+pillow==12.1.1
+torch==2.10.0
+torchvision==0.25.0
+# Apple SHARP (code: Apple sample-code licence; weights: research use only, downloaded at first build after
+# the user accepts Apple's terms). Fetched as an archive so no git is needed.
+sharp @ https://github.com/apple/ml-sharp/archive/1eaa046834b81852261262b41b0919f5c1efdd2e.zip
+timm==1.0.25
+gsplat==1.5.3
+plyfile==1.1.3
+click==8.5.1
+matplotlib==3.10.8
+pillow-heif==1.3.0
+imageio==2.37.3
+# Provides the ffmpeg the app uses when there is none on the system
+imageio-ffmpeg==0.6.0

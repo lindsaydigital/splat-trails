@@ -25,4 +25,4 @@ splat-trails = "splat_trails.cli:main"
 packages = ["splat_trails"]
 
 [tool.setuptools.package-data]
-splat_trails = ["web/app/*", "web/viewer/*.html", "web/viewer/js/*", "web/viewer/js/addons/postprocessing/*", "web/viewer/js/licenses/*"]
+splat_trails = ["app_requirements.txt", "web/setup/*", "web/app/*", "web/viewer/*.html", "web/viewer/js/*", "web/viewer/js/addons/postprocessing/*", "web/viewer/js/licenses/*"]

@@ -10,7 +10,14 @@
 <body>
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true"></span><div><h1>Splat Trails</h1><p>Locked-off video in, a 3D time trail of Gaussian splats out.</p></div></div>
-  <div id="health" class="health"></div>
+  <div class="reqwrap">
+    <button id="reqbtn" class="reqbtn" aria-expanded="false" aria-controls="reqpanel"></button>
+    <div id="reqpanel" class="reqpanel" hidden>
+      <h2>Requirements</h2>
+      <ul id="reqlist" class="reqlist"></ul>
+      <p class="muted small">Install missing pieces in the same Python environment that runs Splat Trails, then <button type="button" id="reqrefresh" class="link">check again</button>.</p>
+    </div>
+  </div>
 </header>
 
 <div class="layout">

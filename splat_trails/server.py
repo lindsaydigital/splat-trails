@@ -131,8 +131,9 @@ def make_handler(app: App):
         def api(self, method: str, parts: list[str], q: dict) -> None:
             if parts == ["status"]:
                 return self.json({"license_accepted": sharp_model.license_accepted(), "license_url": sharp_model.LICENSE_URL,
-                                  "sharp_installed": sharp_model.sharp_installed(), "ffmpeg": shutil.which("ffmpeg") is not None,
-                                  "workspace": str(app.workspace), "runner": app.runner.snapshot()})
+                                  "sharp_installed": sharp_model.sharp_installed(), "ffmpeg": media.ffmpeg_exe() is not None,
+                                  "workspace": str(app.workspace), "runner": app.runner.snapshot(),
+                                  "requirements": sharp_model.requirements()})
             if parts == ["license", "accept"] and method == "POST":
                 sharp_model.accept_license()
                 return self.json({"ok": True})

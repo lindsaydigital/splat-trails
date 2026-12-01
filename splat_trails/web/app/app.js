@@ -11,14 +11,19 @@ const fmtTime = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return 
 const fmtDur = s => s == null ? '' : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms) } };
 
-let status = null, cur = null, desc = null, poll = null;
+let status = null, cur = null, desc = null, poll = null, afterLicense = null;
 
 // ---- health + project list ---------------------------------------------------------------------------------------
 async function loadStatus() {
   status = await api('status');
-  const chip = (ok, good, bad) => `<span class="chip ${ok ? 'ok' : 'bad'}">${ok ? good : bad}</span>`;
-  $('health').innerHTML = chip(status.sharp_installed, 'SHARP installed', 'SHARP missing') + chip(status.ffmpeg, 'ffmpeg', 'ffmpeg missing') +
-    `<span class="chip ${status.license_accepted ? 'ok' : 'warn'}">${status.license_accepted ? 'Model licence accepted' : 'Model licence not accepted yet'}</span>`;
+  const req = status.requirements, todo = req.filter(r => !r.ok && !r.optional);
+  $('reqbtn').innerHTML = `<span class="chip ${todo.length ? (todo.some(r => r.id !== 'license') ? 'bad' : 'warn') : 'ok'}">${todo.length ? `${todo.length} to do` : 'Ready'}</span> Requirements`;
+  $('reqlist').innerHTML = req.map(r => `<li class="${r.ok ? 'ok' : r.optional ? 'later' : r.id === 'license' ? 'warn' : 'bad'}">
+    <i aria-hidden="true"></i>
+    <div><a href="${r.link}" target="_blank" rel="noopener">${r.name} ↗</a>${r.note ? `<p>${r.note}</p>` : ''}
+      ${!r.ok && r.how ? `<code>${r.how}</code>` : ''}</div>
+    <span class="state">${r.id === 'license' && !r.ok ? '<button type="button" class="primary small" id="reqsign">Review and accept</button>' : r.state}</span></li>`).join('');
+  const sign = $('reqsign'); if (sign) sign.onclick = () => { afterLicense = null; $('license').showModal() };
   $('workspace').textContent = `Projects are saved in ${status.workspace}`;
   $('liclink').href = status.license_url;
 }
@@ -98,14 +103,18 @@ const fmtSetting = (k, v) => k === 'min_area' ? `${(v * 100).toFixed(3)}% of fra
 
 function renderStages() {
   const d = desc, st = d.status, stale = new Set(d.stale);
-  $('stages').innerHTML = d.stages.map(x => {
+  const times = { ...(d.project.times || {}), ...(st.times || {}) };
+  $('stages').innerHTML = d.stages.map((x, i) => {
     const run = st.running && st.stage === x.id, pending = st.running && st.stages?.includes(x.id) && !run && stale.has(x.id);
-    const cls = run ? 'run' : !stale.has(x.id) ? 'done' : '';
-    const note = run ? (st.total ? `${st.done} / ${st.total}${st.eta ? ` · ${fmtDur(st.eta)} left` : ''}` : 'working…') : !stale.has(x.id) ? 'done' : pending ? 'queued' : 'to do';
-    return `<li class="${cls}">${x.label}<span>${note}</span></li>`;
+    const done = !stale.has(x.id) && !run;
+    const cls = run ? 'run' : done ? 'done' : pending ? 'queued' : '';
+    const pct = run ? (st.total ? 100 * st.done / st.total : null) : done ? 100 : 0;
+    const note = run ? (st.total ? `${st.sub ? st.sub + ' · ' : ''}${st.done} / ${st.total}${st.unit ? ' ' + st.unit : ''}${st.eta ? ` · ${fmtDur(st.eta)} left` : ''}` : (st.sub || 'working…'))
+      : done ? (times[x.id] != null ? `done in ${fmtDur(times[x.id])}` : 'done') : pending ? 'queued' : 'to do';
+    const bar = pct === null ? '<div class="sbar busy"><i></i></div>' : `<div class="sbar"><i style="width:${pct}%"></i></div>`;
+    return `<li class="${cls}"><span class="sn">${i + 1}</span><b>${x.label}</b>${bar}<span class="note">${note}</span></li>`;
   }).join('');
-  $('pbar').hidden = !st.running;
-  if (st.running && st.total) $('pbar').firstElementChild.style.width = `${100 * st.done / st.total}%`;
+  $('pbar').hidden = true;
   $('log').textContent = (st.log || []).join('\n');
   $('stop').hidden = !st.running;
   $('build').disabled = st.running || !d.project.probe || !status.sharp_installed || !status.ffmpeg;
@@ -181,10 +190,13 @@ async function waitForRunner() { for (;;) { await new Promise(r => setTimeout(r,
 async function build() {
   try { desc = await post(`${P()}/build`); render(false); startPolling() } catch (err) { alert(err.message) }
 }
-$('build').onclick = () => status.license_accepted ? build() : $('license').showModal();
+$('build').onclick = () => { if (status.license_accepted) return build(); afterLicense = build; $('license').showModal() };
 $('licok').onchange = () => $('licyes').disabled = !$('licok').checked;
 $('licno').onclick = () => $('license').close();
-$('licyes').onclick = async () => { await post('license/accept'); $('license').close(); await loadStatus(); build() };
+$('licyes').onclick = async () => { await post('license/accept'); $('license').close(); await loadStatus(); afterLicense?.(); afterLicense = null };
+$('reqbtn').onclick = e => { e.stopPropagation(); const open = $('reqpanel').hidden; $('reqpanel').hidden = !open; $('reqbtn').setAttribute('aria-expanded', open) };
+$('reqrefresh').onclick = () => loadStatus();
+document.addEventListener('click', e => { if (!$('reqpanel').hidden && !e.target.closest('.reqwrap') && !e.target.closest('dialog')) { $('reqpanel').hidden = true; $('reqbtn').setAttribute('aria-expanded', false) } });
 $('stop').onclick = () => post('stop');
 function startPolling() {
   clearInterval(poll);
