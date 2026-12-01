@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "splat-trails"
+version = "0.1.0"
+description = "Turn a locked-off video into a 3D time trail of Gaussian splats, with a local web app."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "scipy",
+  "pillow",
+  "torch",
+  # Apple SHARP (code: Apple sample-code licence; weights: research use only, downloaded at first build)
+  "sharp @ git+https://github.com/apple/ml-sharp@1eaa046834b81852261262b41b0919f5c1efdd2e",
+]
+
+[project.scripts]
+splat-trails = "splat_trails.cli:main"
+
+[tool.setuptools]
+packages = ["splat_trails"]
+
+[tool.setuptools.package-data]
+splat_trails = ["web/app/*", "web/viewer/*.html", "web/viewer/js/*", "web/viewer/js/addons/postprocessing/*", "web/viewer/js/licenses/*"]

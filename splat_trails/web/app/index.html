@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Splat Trails</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%23e9ebfb%22/%3E%3Ccircle cx=%2210%22 cy=%2219%22 r=%226%22 fill=%22%233a4fd6%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%226%22 fill=%22%233a4fd6%22 opacity=%22.55%22/%3E%3Ccircle cx=%2222%22 cy=%2213%22 r=%226%22 fill=%22%233a4fd6%22 opacity=%22.25%22/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><div><h1>Splat Trails</h1><p>Locked-off video in, a 3D time trail of Gaussian splats out.</p></div></div>
+  <div id="health" class="health"></div>
+</header>
+
+<div class="layout">
+  <nav class="side" aria-label="Projects">
+    <form id="newproj" class="newproj">
+      <input id="newname" placeholder="New project name" aria-label="New project name" autocomplete="off">
+      <button type="submit">Create</button>
+    </form>
+    <ul id="projlist" class="projlist"></ul>
+    <p class="muted small" id="workspace"></p>
+  </nav>
+
+  <main id="main">
+    <section class="empty" id="welcome">
+      <h2>Start with a short, locked-off clip</h2>
+      <ol class="tips">
+        <li>Camera on a tripod; exposure, focus and white balance locked; no stabilization.</li>
+        <li>People crossing the frame or walking on a diagonal, not straight at the lens.</li>
+        <li>Overcast light, nothing close to the lens, and a few quiet seconds for the empty background.</li>
+        <li>10-30 seconds is plenty: every sampled frame takes a few seconds in SHARP.</li>
+      </ol>
+      <p class="muted">Create a project on the left, then drop the video in.</p>
+    </section>
+
+    <div id="project" hidden>
+      <div class="phead"><h2 id="pname"></h2><span id="pstate" class="chip"></span></div>
+
+      <!-- 1 VIDEO -->
+      <section class="card" id="s-video">
+        <h3><span class="n">1</span>Video</h3>
+        <label id="drop" class="drop" tabindex="0">
+          <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" hidden>
+          <strong id="droptitle">Drop a video here</strong> <span id="dropsub">or click to choose</span>
+          <span class="muted small">ProRes or H.264/H.265. It's copied into the project.</span>
+          <div id="upbar" class="bar" hidden><i></i></div>
+        </label>
+        <details class="pathpick"><summary>Very large file? Use it in place</summary>
+          <form id="pathform" class="row"><input id="vpath" placeholder="/Users/you/Movies/clip.mov" aria-label="Video file path"><button>Use this file</button></form>
+        </details>
+        <div id="vinfo" hidden>
+          <dl class="meta" id="meta"></dl>
+          <div class="strip" id="strip"></div>
+          <div class="range">
+            <div class="ends">
+              <figure><img id="thin" alt="First frame of the clip"><figcaption>In <b id="tin"></b></figcaption></figure>
+              <figure><img id="thout" alt="Last frame of the clip"><figcaption>Out <b id="tout"></b></figcaption></figure>
+            </div>
+            <label class="slider"><span>In</span><input id="r-start" type="range" step="0.05"></label>
+            <label class="slider"><span>Out</span><input id="r-end" type="range" step="0.05"></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2 SETTINGS -->
+      <section class="card" id="s-settings">
+        <h3><span class="n">2</span>Settings</h3>
+        <div class="grid">
+          <fieldset><legend>Sampling</legend>
+            <div class="f"><label for="fps">Frames per second</label><input id="fps" data-k="fps" type="number" min="1" max="60" step="1"><p class="help" data-h="fps"></p></div>
+            <div class="f"><label for="width">Frame width (px)</label><input id="width" data-k="width" type="number" min="640" max="3840" step="16"><p class="help" data-h="width"></p></div>
+          </fieldset>
+          <fieldset><legend>Lens</legend>
+            <div class="f"><label for="lens_mm">Focal length (35 mm equiv.)</label><input id="lens_mm" data-k="lens_mm" type="number" min="8" max="200" step="0.5"><p class="help" data-h="lens_mm"></p></div>
+            <div class="f"><label for="lens_reference">Measured as</label>
+              <select id="lens_reference" data-k="lens_reference"><option value="iphone">iPhone (4:3 photo diagonal)</option><option value="fullframe">Full-frame width (36 mm)</option></select>
+              <p class="help" id="fovline"></p></div>
+          </fieldset>
+          <fieldset><legend>People</legend>
+            <div class="f"><label for="threshold">Sensitivity <output data-o="threshold"></output></label><input id="threshold" data-k="threshold" type="range" min="6" max="80" step="1"><p class="help" data-h="threshold"></p></div>
+            <div class="f"><label for="min_area">Smallest blob <output data-o="min_area"></output></label><input id="min_area" data-k="min_area" type="range" min="0.00005" max="0.005" step="0.00005"><p class="help" data-h="min_area"></p></div>
+            <div class="f"><label for="sky">Ignore bright sky above <output data-o="sky"></output></label><input id="sky" data-k="sky" type="range" min="0" max="255" step="1"><p class="help" data-h="sky"></p></div>
+            <div class="preview">
+              <button type="button" id="prevbtn" class="ghost">Preview the people matte</button>
+              <label class="slider small"><span>Frame</span><input id="prevpos" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+              <img id="previmg" alt="Matte preview: kept pixels bright, the rest dimmed" hidden>
+            </div>
+          </fieldset>
+          <fieldset><legend>Splats</legend>
+            <div class="f"><span class="lab">Density</span>
+              <div class="seg" id="step" role="radiogroup" aria-label="Density">
+                <button type="button" data-v="2">Fine</button><button type="button" data-v="3">Painterly</button><button type="button" data-v="4">Loose</button><button type="button" data-v="5">Sparse</button>
+              </div><p class="help" data-h="step"></p></div>
+            <div class="f"><label for="splat_size">Splat size <output data-o="splat_size"></output></label><input id="splat_size" data-k="splat_size" type="range" min="0.8" max="2" step="0.05"><p class="help" data-h="splat_size"></p></div>
+            <div class="f"><label for="back_layer">Back layer</label>
+              <select id="back_layer" data-k="back_layer"><option value="auto">Auto (real back sides only)</option><option value="none">None</option><option value="all">All (twice the splats)</option></select>
+              <p class="help" data-h="back_layer"></p></div>
+            <div class="f check"><label><input id="background" data-k="background" type="checkbox"> Include the empty background</label></div>
+          </fieldset>
+        </div>
+        <div class="estimate" id="estimate"></div>
+      </section>
+
+      <!-- 3 BUILD -->
+      <section class="card" id="s-build">
+        <h3><span class="n">3</span>Build</h3>
+        <div class="buildrow"><button id="build" class="primary">Build</button><button id="stop" class="ghost" hidden>Stop</button><span id="buildnote" class="muted"></span></div>
+        <ol class="stages" id="stages"></ol>
+        <div class="bar big" id="pbar" hidden><i></i></div>
+        <details class="log"><summary>Log</summary><pre id="log"></pre></details>
+      </section>
+
+      <!-- 4 RESULT -->
+      <section class="card" id="s-result">
+        <h3><span class="n">4</span>Trail</h3>
+        <p class="muted" id="resultnote">Build the project to see it here.</p>
+        <div class="viewer" id="viewerwrap" hidden><iframe id="viewer" title="Splat trail viewer" allow="fullscreen"></iframe></div>
+        <div class="row" id="resultbtns" hidden>
+          <a id="openfull" class="btn" target="_blank" rel="noopener">Open full screen</a>
+          <a id="zip" class="btn ghost">Download for hosting (.zip)</a>
+          <span class="muted small" id="exportpath"></span>
+        </div>
+        <p class="muted small" id="hosthint" hidden>The zip is a static site: put the folder on any web host (GitHub Pages, Netlify…). Tune the sliders in the viewer, then “Save this look as the default”.</p>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog id="license">
+  <h2>Apple's SHARP model licence</h2>
+  <p>Splat Trails runs Apple's <b>SHARP</b> model on every frame. Its weights are an <i>Apple Machine Learning Research Model</i>, licensed for <b>research purposes only</b>: non-commercial scientific research and academic development. No commercial use, products or services.</p>
+  <p>The weights (about 2.8 GB) download from Apple the first time you build. Read the full terms before accepting: <a id="liclink" target="_blank" rel="noopener">LICENSE_MODEL</a>.</p>
+  <label class="check"><input type="checkbox" id="licok"> I have read and accept Apple's model licence terms.</label>
+  <div class="row end"><button id="licno" class="ghost">Cancel</button><button id="licyes" class="primary" disabled>Accept and build</button></div>
+</dialog>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

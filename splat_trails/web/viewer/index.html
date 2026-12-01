@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Splat Trails</title>
+<style>
+ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:#f5f5f3;font:13px/1.35 system-ui,sans-serif;color:#222}
+ /* The canvas is pinned to the visible window (not 100vh, which Safari measures with the toolbar hidden). */
+ #view{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;overflow:hidden}
+ canvas{width:100%;height:100%;display:block;touch-action:none}
+ /* Options drawer: closed by default, opened with the menu button, closed with the button or a tap on the view. */
+ #menu{position:fixed;z-index:3;top:calc(env(safe-area-inset-top) + 12px);right:calc(env(safe-area-inset-right) + 12px);width:44px;height:44px;margin:0;padding:0;border:0;border-radius:22px;
+  background:rgba(255,255,255,.85);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);box-shadow:0 1px 4px rgba(0,0,0,.18);font-size:20px;line-height:44px;color:#333;cursor:pointer}
+ #panel{position:fixed;z-index:2;top:0;right:0;bottom:0;width:min(320px,88vw);box-sizing:border-box;padding:calc(env(safe-area-inset-top) + 66px) calc(env(safe-area-inset-right) + 14px) calc(env(safe-area-inset-bottom) + 14px) 14px;
+  overflow:auto;touch-action:pan-y;overscroll-behavior:contain;background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  box-shadow:-2px 0 12px rgba(0,0,0,.12);transform:translateX(105%);transition:transform .25s ease;visibility:hidden}
+ body.open #panel{transform:none;visibility:visible}
+ #loadpill{position:fixed;z-index:1;left:50%;bottom:calc(env(safe-area-inset-bottom) + 16px);transform:translateX(-50%);padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.85);color:#444;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.15);pointer-events:none}
+ #loadpill:empty{display:none}
+ label{display:grid;grid-template-columns:96px 1fr 56px;gap:6px;align-items:center;margin:6px 0}
+ output{text-align:right;font-variant-numeric:tabular-nums}
+ button,select{font:inherit;margin:2px 2px 2px 0;padding:4px 8px}
+ #stat{margin-top:10px;color:#555;white-space:pre-line}
+ h1{font-size:14px;margin:0 0 8px}
+</style>
+<script type="importmap">{"imports":{"three":"./js/three.module.js","three/addons/":"./js/addons/"}}</script>
+</head><body><div id="view"><canvas id="c"></canvas></div><button id="menu" aria-label="Options" aria-expanded="false" aria-controls="panel">☰</button><div id="loadpill" role="status"></div><div id="panel">
+<h1 id="title">Splat Trails</h1>
+<label>Variant <select id="variant" style="grid-column:span 2"></select></label>
+<div id="sliders"></div>
+<div><button id="play">Pause</button><button id="src">Source camera</button><button id="left">Swing left</button><button id="right">Swing right</button><button id="high">High</button><button id="swing">Auto swing</button><button id="fog" aria-pressed="true">White fog: on</button></div>
+<div id="editrow" hidden><button id="savelook">Save this look as the default</button> <span id="saved"></span></div>
+<div id="stat"></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { SparkRenderer, SplatMesh, dyno } from './js/spark.module.js';
+const $ = id => document.getElementById(id);
+const setOpen = open => { document.body.classList.toggle('open', open); $('menu').setAttribute('aria-expanded', open); $('menu').textContent = open ? '✕' : '☰' };
+$('menu').onclick = () => setOpen(!document.body.classList.contains('open'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setOpen(false) });
+const man = await (await fetch(new URLSearchParams(location.search).get('m') || 'manifest.json')).json();      // {fps, frames:[...], variants:{name:{dir, plate?}}}
+if (man.title) { document.title = man.title; $('title').textContent = man.title }
+const FPS = man.fps, have = new Set(man.frames), FMIN = Math.min(...man.frames), FMAX = Math.max(...man.frames);
+const q = new URLSearchParams(location.search);
+const FOG0 = man.fog || { near: 9, depth: 18 };
+const P = { t: (FMIN + FMAX) / 2 / FPS, len: 2.5, gap: 2 / FPS, aFront: 0.2, peakAt: 0.35, aPeak: 1, fall: 1, rate: 1, fogNear: FOG0.near, fogDepth: FOG0.depth, stack: 0, bgAlpha: 1, ...(man.defaults || {}), ...Object.fromEntries([...q].filter(([k]) => k in { t: 1, len: 1, gap: 1, aFront: 1, peakAt: 1, aPeak: 1, fall: 1, rate: 1, fogNear: 1, fogDepth: 1, stack: 1, bgAlpha: 1 }).map(([k, v]) => [k, +v])) };
+const defs = [['t', 'Playhead', FMIN / FPS, FMAX / FPS, 1 / FPS, ' s'], ['len', 'Trail length', 0, 6, 1 / FPS, ' s'], ['gap', 'Sample gap', 1 / FPS, 0.5, 1 / FPS, ' s'],
+ ['aFront', 'Front alpha', 0, 100, 1, '%'], ['peakAt', 'Peak position', 0, 100, 1, '%'], ['aPeak', 'Peak alpha', 0, 100, 1, '%'], ['fall', 'Tail curve', 0.25, 4, 0.05, ''], ['rate', 'Time rate', 0, 2, 0.05, '×'], ['stack', 'Stack order', 0, 30, 1, '%'], ['bgAlpha', 'Background alpha', 0, 100, 1, '%'], ['fogNear', 'Fog start', 0, 60, 0.5, ' m'], ['fogDepth', 'Fog depth', 1, 120, 0.5, ' m']];
+const ui = {};
+for (const [k, name, min, max, step, unit] of defs) {
+ const pct = unit === '%', sc = pct ? 100 : 1, l = document.createElement('label');
+ l.innerHTML = `<span>${name}</span><input type="range" min="${min * (pct ? 1 : 1)}" max="${max}" step="${step}"><output></output>`;
+ const i = l.children[1], o = l.children[2]; i.value = P[k] * sc;
+ const show = () => o.textContent = pct ? Math.round(P[k] * 100) + unit : (+P[k]).toFixed(2) + unit; show();
+ i.oninput = () => { P[k] = +i.value / sc; if (k === 'gap') P[k] = Math.max(1, Math.round(P[k] * FPS)) / FPS; show(); dirty = true };
+ ui[k] = { i, show }; $('sliders').append(l);
+}
+for (const v of Object.keys(man.variants)) { const o = document.createElement('option'); o.textContent = v; $('variant').append(o) }
+if (Object.keys(man.variants).length < 2) $('variant').closest('label').style.display = 'none';
+let variant = q.get('variant') || (man.defaultVariant in man.variants ? man.defaultVariant : Object.keys(man.variants)[0]); $('variant').value = variant;
+
+function envelope(u) {
+ if (P.peakAt > 0 && u < P.peakAt) return P.aFront + (P.aPeak - P.aFront) * u / P.peakAt;
+ return P.aPeak * Math.pow(Math.max(0, 1 - (u - P.peakAt) / Math.max(1e-6, 1 - P.peakAt)), P.fall);
+}
+
+const c = $('c'), renderer = new THREE.WebGLRenderer({ canvas: c, antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xf5f5f3);
+const spark = new SparkRenderer({ renderer }); scene.add(spark);
+// White distance fog: each splat's colour is blended toward the background by its distance from the viewing camera
+// (linear between Fog start and start + depth, like THREE.Fog). Runs as a Spark world modifier on every mesh.
+const FOGC = new THREE.Color(0xf5f5f3);
+const fogCam = dyno.dynoVec3(new THREE.Vector3()), fogNear = dyno.dynoFloat(P.fogNear), fogFar = dyno.dynoFloat(P.fogNear + P.fogDepth), fogOn = dyno.dynoFloat(1);
+const fogDyno = new dyno.Dyno({
+ inTypes: { gsplat: dyno.Gsplat, cam: 'vec3', near: 'float', far: 'float', on: 'float', sInv: 'float' }, outTypes: { gsplat: dyno.Gsplat },
+ statements: ({ inputs, outputs }) => [
+  `${outputs.gsplat} = ${inputs.gsplat};`,
+  `float fogD = distance(${inputs.gsplat}.center, ${inputs.cam}) * ${inputs.sInv};`,
+  `float fogF = ${inputs.on} * clamp((fogD - ${inputs.near}) / max(1e-3, ${inputs.far} - ${inputs.near}), 0.0, 1.0);`,
+  `${outputs.gsplat}.rgba.rgb = mix(${inputs.gsplat}.rgba.rgb, vec3(${FOGC.r.toFixed(4)}, ${FOGC.g.toFixed(4)}, ${FOGC.b.toFixed(4)}), fogF);`]
+});
+const fogModFor = sInv => dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => ({ gsplat: fogDyno.apply({ gsplat, cam: fogCam, near: fogNear, far: fogFar, on: fogOn, sInv }).gsplat }));
+const fogMod = fogModFor(dyno.dynoFloat(1));
+let fogKey = '';
+function syncFog() {   // push camera/fog values; re-run the splat generators only when something changed
+ const k = [cam.position.x, cam.position.y, cam.position.z, P.fogNear, P.fogDepth, fogOn.value].map(v => v.toFixed(4)).join();
+ if (k === fogKey) return; fogKey = k;
+ fogCam.value.copy(cam.position); fogNear.value = P.fogNear; fogFar.value = P.fogNear + P.fogDepth;
+ for (const m of [...cache.values(), plate]) if (m) m.updateVersion();
+}
+const cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.05, 400);
+const CAMD = { pos: [0, 3, 9.5], look: [0, 0.8, -2], vfov: 42, aspect: 16 / 9, ...(man.camera || {}) };   // source camera
+const SRC = new THREE.Vector3(...CAMD.pos), LOOK = new THREE.Vector3(...CAMD.look), VFOV = CAMD.vfov, ASP = CAMD.aspect;
+
+// view: orbit about LOOK, starting at the source pose
+let az = 0, el = Math.atan2(SRC.y - LOOK.y, SRC.z - LOOK.z), dist = SRC.distanceTo(LOOK), goal = null, swing = false, swingT = 0, playing = !q.has('still');
+const el0 = el, d0 = dist;
+const view = (a, e, d) => { swing = false; goal = [a, e, d] };
+$('src').onclick = () => view(0, el0, d0); $('left').onclick = () => view(-0.35, el0, d0); $('right').onclick = () => view(0.35, el0, d0); $('high').onclick = () => view(0.25, 0.75, d0);
+$('swing').onclick = () => { swing = !swing; swingT = 0; goal = null };
+$('fog').onclick = e => { const on = fogOn.value < 0.5; fogOn.value = on ? 1 : 0; e.target.setAttribute('aria-pressed', on); e.target.textContent = 'White fog: ' + (on ? 'on' : 'off') };
+$('play').onclick = e => { playing = !playing; e.target.textContent = playing ? 'Pause' : 'Play' };
+$('variant').onchange = e => { variant = e.target.value; for (const [k, m] of cache) { scene.remove(m); m.dispose?.() } cache.clear(); if (plate) { scene.remove(plate); plate = null } dirty = true; preloadAll() };
+// Touch / mouse: one pointer orbits, two pointers pinch-zoom (no rotation), double-tap or double-click returns
+// to the source camera. Orbit is limited to about +-70 deg sideways, where SHARP's guesses still hold up, and a single
+// event can't move more than 60 px (a finger landing or lifting used to make the view jump).
+const ptr = new Map(); let pinch = 0, lastTap = 0;
+const AZ_MAX = 1.2, EL_MIN = -0.25, EL_MAX = 1.3;
+const clampView = () => { az = Math.max(-AZ_MAX, Math.min(AZ_MAX, az)); el = Math.max(EL_MIN, Math.min(EL_MAX, el)); dist = Math.max(2, Math.min(40, dist)) };
+const spread = () => { const [a, b] = [...ptr.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) };
+c.addEventListener('pointerdown', e => {
+ e.preventDefault(); if (document.body.classList.contains('open')) setOpen(false); c.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); goal = null; swing = false;
+ if (ptr.size === 2) pinch = spread();
+ if (ptr.size === 1) { const now = performance.now(); if (now - lastTap < 300) view(0, el0, d0); lastTap = now }
+});
+const lift = e => { ptr.delete(e.pointerId); pinch = ptr.size === 2 ? spread() : 0 };
+c.addEventListener('pointerup', lift); c.addEventListener('pointercancel', lift); c.addEventListener('lostpointercapture', lift);
+c.addEventListener('pointermove', e => {
+ const o = ptr.get(e.pointerId); if (!o) return; e.preventDefault();
+ const now = [e.clientX, e.clientY]; ptr.set(e.pointerId, now);
+ if (ptr.size === 1) {
+  const dx = Math.max(-60, Math.min(60, now[0] - o[0])), dy = Math.max(-60, Math.min(60, now[1] - o[1]));
+  az -= dx * 0.0025; el += dy * 0.002;
+ } else if (ptr.size === 2) {
+  const d = spread(); if (pinch > 10 && d > 10) dist *= pinch / d; pinch = d;
+ }
+ clampView();
+});
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault());   // Safari page pinch-zoom
+document.addEventListener('touchmove', e => { if (!e.target.closest('#panel')) e.preventDefault() }, { passive: false });
+c.addEventListener('wheel', e => { e.preventDefault(); dist *= Math.exp(e.deltaY * 0.001); clampView() }, { passive: false });
+
+// splat cache: one SplatMesh per frame file
+const cache = new Map(); let plate = null, dirty = true;
+function mesh(i) {
+ if (cache.has(i)) return cache.get(i);
+ const sInv = dyno.dynoFloat(1);
+ const m = new SplatMesh({ url: `${man.variants[variant].dir}/f${String(i).padStart(4, '0')}.${man.variants[variant].ext || 'ply'}`, lod: false, worldModifier: fogModFor(sInv) });
+ m.sInv = sInv; m.visible = false; m.ready = false; m.initialized.then(() => { m.ready = true; dirty = true }); scene.add(m); cache.set(i, m); return m;
+}
+// Preload: variants marked "preload" in the manifest load every frame up front (6 at a time) and keep them,
+// so playback and scrubbing never wait on the network. Playback holds until it's done.
+let loading = 0, loadTotal = 0, preloadGen = 0;
+async function preloadAll() {
+ const gen = ++preloadGen, v = man.variants[variant];
+ if (!v.preload) { loading = 0; return }
+ const todo = man.frames.slice(); loadTotal = todo.length; loading = todo.length;
+ const worker = async () => { while (todo.length && gen === preloadGen) { const m = mesh(todo.shift()); await m.initialized.catch(() => {}); if (gen === preloadGen) loading-- } };
+ await Promise.all(Array.from({ length: 6 }, worker));
+ if (gen === preloadGen) { loading = 0; dirty = true }
+}
+// Samples sit on a fixed frame lattice (i % step == 0), so each sample keeps the same SHARP frame for its whole
+// life on screen and its opacity follows its continuous age. (Counting back from the playhead instead made the
+// whole trail swap to the neighbouring frames every display frame, which read as splats blinking on and off.)
+function samples() {   // newest first: [frame, alpha]
+ const step = Math.max(1, Math.round(P.gap * FPS)), now = Math.min(FMAX, P.t * FPS), span = P.len * FPS, out = [];
+ for (let i = Math.floor(now / step) * step; i >= FMIN && now - i <= span + 1e-6; i -= step)
+  if (have.has(i)) out.push([i, span > 0 ? envelope((now - i) / span) : 1]);
+ return out;
+}
+function lookahead() {  // next lattice frames, preloaded so they are ready when they enter
+ const step = Math.max(1, Math.round(P.gap * FPS)), out = [];
+ for (let k = 1; k <= 3; k++) { const i = (Math.floor(P.t * FPS / step) + k) * step; if (have.has(i)) out.push(i) }
+ return out;
+}
+// Stack order: SHARP's per-frame depth for people wobbles by more than they move between samples, so a pure distance
+// sort interleaves neighbouring samples at random. Each sample is scaled about the VIEWING camera by
+// s = 1 - stack*(1 - age): every splat slides along its own line of sight and grows/shrinks to match, so nothing moves
+// on screen from any viewpoint (people stay on the ground) - only the draw order changes, newest in front.
+// Fog uses the true distance (sInv). Side effect: newer samples can draw over plate objects just in front of them.
+function placeByAge(m, i) {
+ const span = P.len * FPS, u = span > 0 ? Math.min(1, Math.max(0, (Math.min(FMAX, P.t * FPS) - i) / span)) : 1;
+ const sc = 1 - P.stack * (1 - u);
+ m.scale.setScalar(sc); m.position.copy(cam.position).multiplyScalar(1 - sc);
+ if (m.sInv && Math.abs(m.sInv.value - 1 / sc) > 1e-6) { m.sInv.value = 1 / sc; m.updateVersion() }
+}
+function update() {
+ const pv = man.variants[variant].plate;
+ if (pv && !plate) { plate = new SplatMesh({ url: pv, lod: false, worldModifier: fogMod }); plate.initialized.then(() => dirty = true); scene.add(plate) }
+ if (plate) { plate.opacity = P.bgAlpha; plate.visible = P.bgAlpha > 0.003 }   // Background alpha: the clean-plate splat
+ const want = new Map(samples().filter(([, a]) => a > 0.003));
+ for (const [i, m] of cache) m.visible = false;
+ let shown = 0, splats = 0;
+ for (const [i, a] of want) { const m = mesh(i); m.opacity = a; m.visible = m.ready; placeByAge(m, i); if (m.ready) { shown++; splats += m.packedSplats?.numSplats || 0 } }
+ for (const i of lookahead()) mesh(i);
+ // drop far-away cached frames (only well outside the trail, so nothing visible is ever unloaded)
+ if (!man.variants[variant].preload && cache.size > 200) for (const [i, m] of cache) if (!want.has(i) && (i > P.t * FPS + 2 * FPS || i < P.t * FPS - P.len * FPS - 2 * FPS)) { scene.remove(m); m.dispose?.(); cache.delete(i) }
+ $('loadpill').textContent = loading ? `Loading ${loadTotal - loading} / ${loadTotal} frames…` : '';
+ $('stat').textContent = (loading ? `Preloading ${loadTotal - loading}/${loadTotal} frames… (playback starts when done)\n` : '') + `frame ${Math.floor(P.t * FPS)} · ${shown}/${want.size} samples loaded\n${(splats / 1e6).toFixed(2)}M splats drawn` + (plate ? ' + clean plate' : '');
+ return shown === want.size && (!pv || plate?.isInitialized);
+}
+window.__state = s => { Object.assign(P, s.P || {}); if (s.view) { [az, el, dist] = s.view; goal = null; swing = false } playing = false; for (const k in ui) { ui[k].i.value = P[k] * (k.startsWith('a') || k === 'peakAt' || k === 'stack' || k === 'bgAlpha' ? 100 : 1); ui[k].show() } dirty = true };
+window.__ready = () => update();
+window.__src = [0, el0, d0];
+if (q.has('edit')) {   // opened from the Splat Trails app: store the sliders as this project's look
+ $('editrow').hidden = false;
+ $('savelook').onclick = async () => {
+  const look = Object.fromEntries(Object.keys(ui).filter(k => k !== 't').map(k => [k, P[k]]));
+  const r = await fetch('save-look', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(look) });
+  $('saved').textContent = r.ok ? 'Saved' : 'Could not save'; setTimeout(() => $('saved').textContent = '', 2500);
+ };
+}
+window.__view = () => [az, el, dist];
+
+function resize() { const w = c.clientWidth, h = c.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = cam.aspect >= ASP ? VFOV : 2 * Math.atan(Math.tan(VFOV / 2 * Math.PI / 180) * ASP / cam.aspect) * 180 / Math.PI; cam.updateProjectionMatrix() }
+new ResizeObserver(resize).observe(c); resize();
+// Safari can restore a revisited page (back/forward cache) scrolled or with a stale size: snap back and re-fit.
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+const refit = () => { window.scrollTo(0, 0); resize() };
+addEventListener('pageshow', refit); addEventListener('orientationchange', () => setTimeout(refit, 300));
+visualViewport?.addEventListener('resize', refit); refit();
+let last = performance.now();
+preloadAll();
+renderer.setAnimationLoop(now => {
+ const dt = Math.min(0.05, (now - last) / 1000); last = now;
+ if (playing && !loading) { P.t += dt * P.rate; if (P.t > FMAX / FPS) P.t = (FMIN + Math.round(P.len * FPS)) / FPS; ui.t.i.value = P.t; ui.t.show(); dirty = true }
+ if (swing) { swingT += dt; az = 0.4 * Math.sin(swingT * 0.5); el = el0 }
+ if (goal) { const f = 1 - Math.exp(-dt * 5); az += (goal[0] - az) * f; el += (goal[1] - el) * f; dist += (goal[2] - dist) * f }
+ cam.position.set(LOOK.x + Math.sin(az) * Math.cos(el) * dist, LOOK.y + Math.sin(el) * dist, LOOK.z + Math.cos(az) * Math.cos(el) * dist); cam.lookAt(LOOK);
+ update();
+ syncFog();
+ renderer.render(scene, cam);
+});
+</script></body></html>
