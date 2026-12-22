@@ -2,6 +2,10 @@
 
 **An experiment in running a single-image Gaussian-splat model on every frame of a video.** Apple's [SHARP](https://github.com/apple/ml-sharp) turns one photo into about a million 3D Gaussians. This project asks what happens if you feed it each frame of a locked-off clip and stack the results in time: can the frames be made steady enough to read as one 3D scene, with people walking through it as trails of repeated figures?
 
+Inspired by the 4D photography and spacetime visualization work of Nils Vilnis (@vinils).
+
+https://www.instagram.com/vinils/
+
 They can, once you correct one number per frame. This repo holds what we measured and the tool we built to do it.
 
 ![People crossing a street, drawn as a trail of repeated Gaussian-splat figures in white fog](docs/hero.jpg)
